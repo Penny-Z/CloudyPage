@@ -1181,7 +1181,122 @@ figure[data-image] img {
       return true;
     } catch { showStorageWarning('这份草稿未能存入草稿箱。请先下载 .md 备份，再清理旧草稿或减少图片后重试。'); return false; }
   }
-  function schedule() {
+  // Keep DOM-based edits (images, formulas and Markdown paste) in the same
+  // history as typing, so native undo cannot skip over an inserted image.
+  const editHistory = [];
+  let historyIndex = -1;
+  let lastTypingAt = 0;
+
+  function historySelection() {
+    if (state.sourceMode) return {start:source.selectionStart, end:source.selectionEnd};
+    const selection = selectionInEditor();
+    if (!selection) return null;
+    const range = selection.getRangeAt(0);
+    const path = node => {
+      const indexes = [];
+      while (node !== rich) {
+        indexes.unshift([...node.parentNode.childNodes].indexOf(node));
+        node = node.parentNode;
+      }
+      return indexes;
+    };
+    return {
+      startPath:path(range.startContainer), start:range.startOffset,
+      endPath:path(range.endContainer), end:range.endOffset
+    };
+  }
+
+  function rememberHistorySelection() {
+    if (historyIndex >= 0) editHistory[historyIndex].selection = historySelection();
+  }
+
+  function recordEdit(kind = 'command') {
+    const html = rich.innerHTML;
+    const markdown = state.sourceMode ? source.value : null;
+    const current = editHistory[historyIndex];
+    if (current?.html === html && current.markdown === markdown) {
+      if (kind !== 'typing') lastTypingAt = 0;
+      return;
+    }
+    const now = Date.now();
+    const groupTyping = kind === 'typing' && now - lastTypingAt < 650
+      && historyIndex > 0 && historyIndex === editHistory.length - 1;
+    const entry = {html, markdown, selection:historySelection()};
+    editHistory.splice(historyIndex + 1);
+    if (groupTyping) editHistory[historyIndex] = entry;
+    else {
+      editHistory.push(entry);
+      historyIndex++;
+    }
+    // Image data can be large. Bound in-memory history without touching drafts.
+    let characters = editHistory.reduce((total, item) => total + item.html.length + (item.markdown?.length || 0), 0);
+    while (editHistory.length > 2 && (editHistory.length > 40 || characters > 12 * 1024 * 1024)) {
+      const removed = editHistory.shift();
+      characters -= removed.html.length + (removed.markdown?.length || 0);
+      historyIndex--;
+    }
+    lastTypingAt = kind === 'typing' ? now : 0;
+  }
+
+  function moveHistory(direction) {
+    const next = historyIndex + direction;
+    if (next < 0 || next >= editHistory.length) return;
+    historyIndex = next;
+    lastTypingAt = 0;
+    const entry = editHistory[historyIndex];
+    rich.innerHTML = entry.html;
+    source.value = entry.markdown ?? htmlToMarkdown(rich);
+    sourceDirty = false;
+    showingExample = rich.innerHTML === exampleHtml;
+    activeFormula = null;
+    activeTable = null;
+    colorRange = null;
+    selectImage(null);
+    $('tableWidthBar').hidden = true;
+    const saved = entry.selection;
+    if (state.sourceMode) {
+      source.focus();
+      if (saved && !saved.startPath) source.setSelectionRange(saved.start, saved.end);
+    } else {
+      rich.focus();
+      const range = document.createRange();
+      range.selectNodeContents(rich);
+      range.collapse(false);
+      if (saved?.startPath) {
+        const nodeAt = path => path.reduce((node, index) => node?.childNodes[index], rich);
+        const start = nodeAt(saved.startPath), end = nodeAt(saved.endPath);
+        if (start && end) {
+          range.setStart(start, Math.min(saved.start, start.length ?? start.childNodes.length));
+          range.setEnd(end, Math.min(saved.end, end.length ?? end.childNodes.length));
+        }
+      }
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    // Refresh preview and autosave without adding a new history entry.
+    schedule(false);
+  }
+
+  for (const editor of [rich, source, $('imageControls'), $('textToolbar')]) {
+    editor.addEventListener('beforeinput', event => {
+      if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
+        event.preventDefault();
+        moveHistory(event.inputType === 'historyUndo' ? -1 : 1);
+      } else rememberHistorySelection();
+    });
+    editor.addEventListener('keydown', event => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      event.preventDefault();
+      moveHistory(key === 'y' || event.shiftKey ? 1 : -1);
+    });
+  }
+
+  function schedule(historyKind = 'command') {
+    if (historyKind !== false) recordEdit(historyKind);
+
     $('saveStatus').textContent = '● 正在保存…';
     if (renderFrame) cancelAnimationFrame(renderFrame);
     renderFrame = requestAnimationFrame(render);
@@ -1360,7 +1475,16 @@ figure[data-image] img {
   }));
   [['textColorCustom','foreColor'],['highlightCustom','hiliteColor']].forEach(([id,command])=>$(id).addEventListener('input',event=>applyColor(command,event.target.value)));
   document.addEventListener('click',event=>{ if (!event.target.closest('.palette-wrap')) { document.querySelectorAll('.color-palette').forEach(item=>item.hidden=true); document.querySelectorAll('[data-palette-trigger]').forEach(item=>item.setAttribute('aria-expanded','false')); } });
-  document.querySelectorAll('[data-command]').forEach(button=>button.addEventListener('click',()=>{ rich.focus(); document.execCommand(button.dataset.command,false,button.dataset.value || null); schedule(); }));
+  document.querySelectorAll('[data-command]').forEach(button=>button.addEventListener('click',()=>{
+    const command = button.dataset.command;
+    if (command === 'undo' || command === 'redo') {
+      moveHistory(command === 'undo' ? -1 : 1);
+      return;
+    }
+    rich.focus();
+    document.execCommand(command,false,button.dataset.value || null);
+    schedule();
+  }));
   document.querySelectorAll('[data-block]').forEach(button=>button.addEventListener('click',()=>{ rich.focus(); document.execCommand('formatBlock',false,button.dataset.block); schedule(); }));
   $('linkBtn').addEventListener('click',()=>{ const url=prompt('链接地址（https://…）'); if (url && /^https?:\/\//i.test(url)) { rich.focus(); document.execCommand('createLink',false,url); schedule(); } });
   $('codeBtn').addEventListener('click',()=>{ const selected=window.getSelection()?.toString()||'代码'; rich.focus(); document.execCommand('insertHTML',false,`<code>${escapeHtml(selected)}</code>`); schedule(); });
@@ -1447,6 +1571,7 @@ figure[data-image] img {
     schedule();
   });
   $('imageBtn').addEventListener('click', () => {
+    rememberHistorySelection();
     imageRange = selectionInEditor()?.getRangeAt(0).cloneRange() || null;
     $('imageFileInput').click();
   });
@@ -1499,6 +1624,8 @@ figure[data-image] img {
         figures.push(template.content.firstElementChild);
       }
       if (state.sourceMode) throw new Error('请返回文字编辑后再插入图片。');
+      recordEdit();
+      rememberHistorySelection();
       rich.focus();
       const cursor = range && rich.contains(range.commonAncestorContainer) ? range : document.createRange();
       if (cursor !== range) { cursor.selectNodeContents(rich); cursor.collapse(false); }
@@ -1549,6 +1676,8 @@ figure[data-image] img {
   $('tableBtn').addEventListener('click',()=>{ rich.focus(); document.execCommand('insertHTML',false,'<table><thead><tr><th>概念</th><th>说明</th></tr></thead><tbody><tr><td>示例</td><td>内容</td></tr></tbody></table><p><br></p>'); schedule(); });
   $('columnBreakBtn').addEventListener('click',()=>{ rich.focus(); document.execCommand('insertHTML',false,'<div data-column-break contenteditable="false"></div><p><br></p>'); schedule(); });
   rich.addEventListener('paste',event=>{
+    rememberHistorySelection();
+    lastTypingAt = 0;
     event.preventDefault();
 
     const files = [...event.clipboardData.items]
@@ -1568,8 +1697,8 @@ figure[data-image] img {
     showingExample=false;
     schedule();
   });
-  rich.addEventListener('input',()=>{ showingExample=false; schedule(); });
-  source.addEventListener('input',()=>{ sourceDirty=true; showingExample=false; rich.innerHTML=markdownToHtml(source.value); schedule(); });
+  rich.addEventListener('input',event=>{ showingExample=false; schedule(event.inputType?.startsWith('insert') || event.inputType?.startsWith('delete') ? 'typing' : 'command'); });
+  source.addEventListener('input',()=>{ sourceDirty=true; showingExample=false; rich.innerHTML=markdownToHtml(source.value); schedule('typing'); });
   document.querySelectorAll('[data-paper-size]').forEach(button=>button.addEventListener('click',()=>{ state.paperSize=button.dataset.paperSize; syncControls(); schedule(); }));
   document.querySelectorAll('[data-orientation]').forEach(button=>button.addEventListener('click',()=>{ state.orientation=button.dataset.orientation; syncControls(); schedule(); }));
   document.querySelectorAll('[data-columns]').forEach(button=>button.addEventListener('click',()=>{ state.columns=button.dataset.columns; syncControls(); schedule(); }));
@@ -1633,6 +1762,7 @@ figure[data-image] img {
     state.columns=stored?.columns||'auto'; state.font=stored?.font??7; state.margin=stored?.margin??0; state.line=stored?.line??1.6;
     if (legacyExample) save();
   } catch { rich.innerHTML=exampleHtml; showingExample=true; }
+  recordEdit();
   renderDrafts(); setupGuidedDemo(); syncControls(); syncScreen();
   if (document.fonts?.ready) document.fonts.ready.then(render);
 })();
