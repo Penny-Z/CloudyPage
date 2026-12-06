@@ -546,6 +546,183 @@
     return output.filter(Boolean).join('\n\n').trim();
   }
 
+
+  let sourceIsFolded = true;
+  let sourceParts = [];
+
+  function splitImageSource(markdown) {
+    const parts = [];
+    const images = /(?:<!-- cloudypage-image: (\d+),(\d+),(\d+) -->\r?\n)?!\[([^\]\r\n]*)\]\((data:image\/(?:png|jpeg|webp);base64,[a-z\d+/=]+)\)/gi;
+    let offset = 0;
+    for (const match of markdown.matchAll(images)) {
+      const precedingLines = markdown.slice(0, match.index).split('\n');
+      if (precedingLines.filter(line => /^\s*```/.test(line)).length % 2) continue;
+      parts.push({text:markdown.slice(offset, match.index)});
+      parts.push({
+        text:match[0], image:true, name:match[4] || '未命名图片',
+        size:match[2] && Number(match[2]) && Number(match[3]) ? `${match[2]} × ${match[3]}` : '尺寸未记录'
+      });
+      offset = match.index + match[0].length;
+    }
+    parts.push({text:markdown.slice(offset)});
+    return parts;
+  }
+
+  function syncSourceSelection(input) {
+    let offset = 0;
+    for (const part of sourceParts) {
+      if (part.input === input) {
+        source.setSelectionRange(offset + input.selectionStart, offset + input.selectionEnd);
+        return;
+      }
+      offset += part.input.value.length;
+    }
+  }
+
+  function sizeSourcePart(input) {
+    input.style.height = 'auto';
+    input.style.height = `${Math.max(27, input.scrollHeight + 2)}px`;
+  }
+
+  function buildFoldedSource() {
+    const container = $('foldedSourceEditor');
+    container.replaceChildren();
+    sourceParts = splitImageSource(source.value);
+    sourceParts.forEach((part, index) => {
+      const input = document.createElement('textarea');
+      part.input = input;
+      input.value = part.text;
+      input.spellcheck = false;
+      input.className = part.image ? 'source-image-code' : 'source-text-part';
+      input.setAttribute('aria-label', part.image ? `${part.name}的完整图片源码` : `Markdown 文字片段 ${index + 1}`);
+      input.addEventListener('focus', () => syncSourceSelection(input));
+      input.addEventListener('select', () => syncSourceSelection(input));
+      input.addEventListener('click', () => {
+        syncSourceSelection(input);
+        source.dispatchEvent(new Event('click'));
+      });
+      input.addEventListener('input', () => {
+        source.value = sourceParts.map(item => item.input.value).join('');
+        syncSourceSelection(input);
+        if (!part.image) sizeSourcePart(input);
+        else {
+          const updated = splitImageSource(input.value).find(item => item.image);
+          if (updated) {
+            part.nameLabel.textContent = `▧ ${updated.name}`;
+            part.sizeLabel.textContent = updated.size;
+          }
+        }
+        source.dispatchEvent(new Event('input'));
+        if (!part.image && splitImageSource(input.value).some(item => item.image)) {
+          const caret = source.selectionStart;
+          buildFoldedSource();
+          focusSourceAt(caret);
+        }
+      });
+      if (part.image) {
+        const fold = document.createElement('details');
+        fold.className = 'source-image-fold';
+        part.fold = fold;
+        const summary = document.createElement('summary');
+        const name = document.createElement('span');
+        name.className = 'source-image-name';
+        name.textContent = `▧ ${part.name}`;
+        const dimensions = document.createElement('span');
+        dimensions.className = 'source-image-size';
+        dimensions.textContent = part.size;
+        part.nameLabel = name;
+        part.sizeLabel = dimensions;
+        if (part.size === '尺寸未记录') {
+          const image = new Image();
+          image.onload = () => {
+            dimensions.textContent = `${image.naturalWidth} × ${image.naturalHeight}`;
+          };
+          image.src = part.text.match(/\]\((data:image\/[^)]+)\)/)?.[1] || '';
+        }
+        summary.append(name, dimensions);
+        const actions = document.createElement('div');
+        actions.className = 'source-image-actions';
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'source-image-remove';
+        remove.textContent = '删除这张图片';
+        remove.addEventListener('click', () => {
+          if (!confirm('删除这张图片？可以通过撤销恢复。')) return;
+          rememberHistorySelection();
+          lastTypingAt = 0;
+          const caret = sourceParts.slice(0, sourceParts.indexOf(part))
+            .reduce((offset, item) => offset + item.input.value.length, 0);
+          input.value = '';
+          source.value = sourceParts.map(item => item.input.value).join('');
+          source.dispatchEvent(new Event('input'));
+          buildFoldedSource();
+          focusSourceAt(caret);
+        });
+        actions.appendChild(remove);
+        fold.append(summary, input, actions);
+        container.appendChild(fold);
+      } else {
+        container.appendChild(input);
+      }
+    });
+    requestAnimationFrame(() => {
+      for (const part of sourceParts) if (!part.image) sizeSourcePart(part.input);
+    });
+  }
+
+  function showSourceView(visible) {
+    $('sourceTools').hidden = !visible;
+    source.hidden = !visible || sourceIsFolded;
+    $('foldedSourceEditor').hidden = !visible || !sourceIsFolded;
+    if (visible && sourceIsFolded) {
+      // A previously hidden editor needs measuring once it is visible.
+      requestAnimationFrame(() => {
+        for (const part of sourceParts) if (!part.image) sizeSourcePart(part.input);
+      });
+    }
+  }
+
+  function focusSourceAt(start = 0, end = start) {
+    source.setSelectionRange(start, end);
+    if (!sourceIsFolded) { source.focus(); return; }
+    let offset = 0;
+    for (const part of sourceParts) {
+      const length = part.input.value.length;
+      if (start <= offset + length) {
+        if (part.fold) part.fold.open = true;
+        part.input.focus();
+        part.input.setSelectionRange(Math.max(0, start - offset), Math.min(length, end - offset));
+        source.setSelectionRange(start, end);
+        part.input.scrollIntoView({block:'nearest'});
+        return;
+      }
+      offset += length;
+    }
+  }
+
+  $('foldedSourceEditor').addEventListener('beforeinput', event => {
+    if (event.target.tagName === 'TEXTAREA') syncSourceSelection(event.target);
+  }, true);
+  $('foldedSourceEditor').addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      sourceIsFolded = false;
+      showSourceView(true);
+      source.focus();
+      source.select();
+    }
+  });
+  $('sourceExpandAllBtn').addEventListener('click', () => {
+    sourceIsFolded = false;
+    showSourceView(true);
+    source.focus();
+  });
+  $('sourceFoldAllBtn').addEventListener('click', () => {
+    sourceIsFolded = true;
+    buildFoldedSource();
+    showSourceView(true);
+  });
+
   function setTab(tab) {
     const layout = tab === 'layout';
     const prompt = tab === 'prompt';
@@ -557,7 +734,7 @@
     $('layoutPanel').hidden=!layout;
     $('editorPromptPanel').hidden=!prompt;
     rich.hidden=prompt || state.sourceMode;
-    source.hidden=prompt || !state.sourceMode;
+    showSourceView(!prompt && state.sourceMode);
     $('editorFoot').hidden=prompt;
     $('imageControls').hidden=layout || prompt || state.sourceMode || !activeImage?.isConnected;
     $('tableWidthBar').hidden=layout || prompt || state.sourceMode || !activeTable?.isConnected;
@@ -845,8 +1022,8 @@
     $('tableWidthBar').hidden = true;
     const saved = entry.selection;
     if (state.sourceMode) {
-      source.focus();
-      if (saved && !saved.startPath) source.setSelectionRange(saved.start, saved.end);
+      buildFoldedSource();
+      focusSourceAt(saved && !saved.startPath ? saved.start : 0, saved && !saved.startPath ? saved.end : 0);
     } else {
       rich.focus();
       const range = document.createRange();
@@ -868,7 +1045,7 @@
     schedule(false);
   }
 
-  for (const editor of [rich, source, $('imageControls'), $('textToolbar')]) {
+  for (const editor of [rich, source, $('foldedSourceEditor'), $('imageControls'), $('textToolbar')]) {
     editor.addEventListener('beforeinput', event => {
       if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
         event.preventDefault();
@@ -995,10 +1172,10 @@
     const mirror=elementAtPath(rich,elementPath(previewElement,flow));
     if (!mirror) return;
     if (state.sourceMode) {
-      const phrase=mirror.getAttribute('data-latex')||mirror.textContent.trim().slice(0,50);
+      const phrase=mirror.getAttribute('data-latex')||mirror.querySelector('img')?.getAttribute('src')||mirror.textContent.trim().slice(0,50);
       const index=source.value.indexOf(phrase);
       if (index<0) return;
-      source.focus(); source.setSelectionRange(index,index);
+      focusSourceAt(index);
       const line=source.value.slice(0,index).split('\n').length-1;
       source.scrollTop=Math.max(0,line*parseFloat(getComputedStyle(source).lineHeight)-source.clientHeight/3);
     } else {
@@ -1037,16 +1214,17 @@
   $('returnTextBtn').addEventListener('click',()=>setTab('text'));
   $('sourceBtn').addEventListener('click',()=>{
     state.sourceMode=!state.sourceMode;
-    if (state.sourceMode) { source.value=htmlToMarkdown(rich); sourceDirty=false; }
+    if (state.sourceMode) { source.value=htmlToMarkdown(rich); sourceDirty=false; sourceIsFolded=true; buildFoldedSource(); }
     else if (sourceDirty) rich.innerHTML=markdownToHtml(source.value);
-    rich.hidden=state.sourceMode; source.hidden=!state.sourceMode;
+    rich.hidden=state.sourceMode; showSourceView(state.sourceMode);
     $('imageControls').hidden=state.sourceMode || !activeImage?.isConnected;
     $('tableWidthBar').hidden=state.sourceMode || $('layoutTab').classList.contains('active') || !activeTable?.isConnected;
     $('sourceBtn').textContent=state.sourceMode?'返回文字编辑':'源码编辑';
     $('sourceBtn').title=state.sourceMode?'返回格式化文字编辑':'编辑 Markdown 源码';
     $('sourceBtn').setAttribute('aria-pressed',String(state.sourceMode));
     document.querySelectorAll('[data-command],[data-block],#linkBtn,#codeBtn,#mathInlineBtn,#imageBtn,#tableBtn,#columnBreakBtn,[data-palette-trigger],.swatches button').forEach(button=>button.disabled=state.sourceMode);
-    (state.sourceMode?source:rich).focus(); schedule();
+    if (state.sourceMode) focusSourceAt(); else rich.focus();
+    schedule();
   });
   document.querySelectorAll('.toolbar button[data-command],.toolbar button[data-block],#linkBtn,#codeBtn,#mathInlineBtn,#imageBtn,#tableBtn,#columnBreakBtn,[data-palette-trigger],.swatches button').forEach(button=>button.addEventListener('mousedown',event=>{ if (button.dataset.paletteTrigger) rememberColorSelection(); event.preventDefault(); }));
   const paletteColors = {
@@ -1315,7 +1493,7 @@
       if (hasUnsavedDraft() && !confirm('载入内置示例会替换当前编辑区。继续吗？')) return;
       save(); rich.innerHTML=exampleHtml; state.paperSize='A4'; state.orientation='landscape'; state.columns='auto';
       state.font=7; state.margin=0; state.line=1.6; showingExample=true; sourceDirty=false;
-      if (state.sourceMode) source.value=exampleMarkdown;
+      if (state.sourceMode) { source.value=exampleMarkdown; buildFoldedSource(); }
       syncControls(); schedule(); $('draftsDialog').close();
     } else if (open) {
       const draft=drafts.find(item=>item.id===open.dataset.openDraft);
@@ -1323,7 +1501,7 @@
       save(); rich.innerHTML=draft.html; state.paperSize=paperSizes[draft.paperSize]?draft.paperSize:'A4'; state.orientation=draft.orientation||'landscape'; state.columns=draft.columns||'auto';
       state.font=draft.font??7; state.margin=draft.margin??0; state.line=draft.line??1.6;
       showingExample=rich.innerHTML===exampleHtml; sourceDirty=false;
-      if (state.sourceMode) source.value=htmlToMarkdown(rich);
+      if (state.sourceMode) { source.value=htmlToMarkdown(rich); buildFoldedSource(); }
       syncControls(); schedule(); $('draftsDialog').close();
     } else if (remove) {
       const draft=drafts.find(item=>item.id===remove.dataset.deleteDraft);

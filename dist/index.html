@@ -164,6 +164,8 @@
           <button id="returnTextBtn" class="editor-prompt-return" type="button">返回文字编辑 <span aria-hidden="true">→</span></button>
         </div>
         <div id="richEditor" class="rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="可直接编辑的速查表内容" spellcheck="true"></div>
+        <div id="sourceTools" class="source-tools" hidden><span>图片源码默认折叠，展开后可查看和编辑。</span><button id="sourceExpandAllBtn" type="button">展开全部</button><button id="sourceFoldAllBtn" type="button">全部折叠</button></div>
+        <div id="foldedSourceEditor" class="folded-source-editor" aria-label="Markdown 源码，图片可展开" hidden></div>
         <textarea id="markdownEditor" class="markdown-editor" aria-label="Markdown 源码" spellcheck="false" hidden></textarea>
         <div id="editorFoot" class="editor-foot"><span>点击正文可定位右侧预览；草稿箱可载入示例</span><span id="charCount">0 字</span></div>
       </div>
