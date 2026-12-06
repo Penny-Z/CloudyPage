@@ -385,6 +385,14 @@
     const style=styleString(color,background);
     return `<${tag} class="${kind}" data-latex="${escapeHtml(expression)}" contenteditable="false" tabindex="0" ${style?`style="${style}"`:''} title="单击选中以设置颜色，双击修改公式">${rendered}</${tag}>`;
   }
+
+  function imageHtml(src, width = 100, pixelWidth = 0, pixelHeight = 0, alt = '插图') {
+    if (!/^data:image\/(?:png|jpeg|webp);base64,[a-z\d+/=]+$/i.test(src)) return '';
+    const percent = Math.max(10, Math.min(100, Number(width) || 100));
+    const dimensions = pixelWidth > 0 && pixelHeight > 0
+      ? ` width="${Number(pixelWidth)}" height="${Number(pixelHeight)}"` : '';
+    return `<figure data-image contenteditable="false" tabindex="0" style="width:${percent}%"><img src="${src}" alt="${escapeHtml(alt)}"${dimensions}></figure>`;
+  }
   function inline(text) {
     const colorTags=[]; let depth=0;
     const withColorTokens=String(text).replace(/<\/?span\b[^>]*>/gi, tag=>{
@@ -414,6 +422,16 @@
     for (let i = 0; i < lines.length;) {
       const line = lines[i];
       if (!line.trim()) { i++; continue; }
+      const image = line.match(/^!\[([^\]]*)\]\((data:image\/(?:png|jpeg|webp);base64,[a-z\d+/=]+)\)\s*$/i);
+      const imageMeta = line.match(/^<!-- cloudypage-image: (\d+),(\d+),(\d+) -->$/);
+      if (imageMeta) { i++; continue; }
+      if (image) {
+        const meta = lines[i-1]?.match(/^<!-- cloudypage-image: (\d+),(\d+),(\d+) -->$/);
+        result.push(imageHtml(image[2], meta?.[1] || 100, meta?.[2] || 0, meta?.[3] || 0, image[1]));
+        i++;
+        continue;
+      }
+
       if (/^\s*<!--\s*column-break\s*-->\s*$/.test(line)) { result.push('<div data-column-break contenteditable="false"></div>'); i++; continue; }
       const formulaStyle=line.match(/^\s*<!--\s*cloudypage-formula-style:\s*(.*?)\s*-->\s*$/);
       if (formulaStyle && i+1<lines.length && /^\s*\$\$/.test(lines[i+1])) { i++; continue; }
@@ -460,7 +478,7 @@
         const tag = ordered ? 'ol' : 'ul'; result.push(`<${tag}>${items.join('')}</${tag}>`); continue;
       }
       const paragraph = [];
-      while (i < lines.length && lines[i].trim() && !/^\s*<!--\s*column-break\s*-->\s*$/.test(lines[i]) && !/^\s*\$\$/.test(lines[i]) && !/^(#{1,6})\s+/.test(lines[i]) && !/^\s*(?:[-+*]|\d+\.)\s+/.test(lines[i]) && !/^\s*>/.test(lines[i]) && !/^\s*```/.test(lines[i]) && !/^\s*(---+|\*\*\*+)\s*$/.test(lines[i]) && !(i + 1 < lines.length && lines[i].includes('|') && tableRule(lines[i + 1]))) paragraph.push(lines[i++]);
+      while (i < lines.length && lines[i].trim() && !/^!\[.*\]\(data:image\//.test(lines[i]) && !/^<!-- cloudypage-image:/.test(lines[i]) && !/^\s*<!--\s*column-break\s*-->\s*$/.test(lines[i]) && !/^\s*\$\$/.test(lines[i]) && !/^(#{1,6})\s+/.test(lines[i]) && !/^\s*(?:[-+*]|\d+\.)\s+/.test(lines[i]) && !/^\s*>/.test(lines[i]) && !/^\s*```/.test(lines[i]) && !/^\s*(---+|\*\*\*+)\s*$/.test(lines[i]) && !(i + 1 < lines.length && lines[i].includes('|') && tableRule(lines[i + 1]))) paragraph.push(lines[i++]);
       if (paragraph.length) result.push(`<p>${paragraph.map(inline).join('<br>')}</p>`); else i++;
     }
     return result.join('');
@@ -500,6 +518,15 @@
         const style=styleString(node.style.color,node.style.backgroundColor);
         output.push(`${style?`<!-- cloudypage-formula-style: ${style} -->\n`:''}$$\n${node.getAttribute('data-latex')}\n$$`); continue;
       }
+
+      if (node.matches('figure[data-image]')) {
+        const img = node.querySelector('img');
+        if (img) {
+          const alt = img.alt.replace(/[\[\]\r\n]/g, ' ');
+          output.push(`<!-- cloudypage-image: ${parseInt(node.style.width) || 100},${img.getAttribute('width') || 0},${img.getAttribute('height') || 0} -->\n![${alt}](${img.getAttribute('src')})`);
+        }
+        continue;
+      }
       if (node.hasAttribute('data-column-break')) { output.push('<!-- column-break -->'); continue; }
       if (/^h[1-6]$/.test(tag)) output.push(`${'#'.repeat(Number(tag[1]))} ${inlineToMarkdown(node)}`);
       else if (tag === 'ul' || tag === 'ol') output.push([...node.children].filter(child => child.tagName === 'LI').map((child,index) => `${tag === 'ol' ? `${index+1}.` : '-'} ${inlineToMarkdown(child)}`).join('\n'));
@@ -532,6 +559,7 @@
     rich.hidden=prompt || state.sourceMode;
     source.hidden=prompt || !state.sourceMode;
     $('editorFoot').hidden=prompt;
+    $('imageControls').hidden=layout || prompt || state.sourceMode || !activeImage?.isConnected;
     $('tableWidthBar').hidden=layout || prompt || state.sourceMode || !activeTable?.isConnected;
   }
   const tourSteps=[
@@ -694,7 +722,7 @@
   }
   function save() {
     try { localStorage.setItem(key, JSON.stringify({ html:rich.innerHTML, paperSize:state.paperSize, orientation:state.orientation, columns:state.columns, font:state.font, margin:state.margin, line:state.line, exampleVersion:rich.innerHTML===exampleHtml?exampleVersion:null })); $('saveStatus').textContent = '● 已自动保存'; return true; }
-    catch { $('saveStatus').textContent = '● 无法保存到浏览器'; return false; }
+    catch { showStorageWarning('当前内容未能自动保存。图片会占用更多空间，请先下载 .md 备份，再清理草稿箱中的旧草稿并重试保存。'); return false; }
   }
   function readDrafts() {
     try { const drafts=JSON.parse(localStorage.getItem(draftsKey)||'[]'); return Array.isArray(drafts)?drafts:[]; }
@@ -738,10 +766,10 @@
     const drafts=readDrafts();
     drafts.unshift({ id:`${Date.now()}-${Math.random().toString(36).slice(2,8)}`, title:title.trim()||'未命名草稿', html:rich.innerHTML, paperSize:state.paperSize, orientation:state.orientation, columns:state.columns, font:state.font, margin:state.margin, line:state.line, updatedAt:new Date().toISOString() });
     try {
-      localStorage.setItem(draftsKey,JSON.stringify(drafts)); save(); renderDrafts();
-      $('saveStatus').textContent='● 草稿已另存'; if (showList) $('draftsDialog').showModal();
+      localStorage.setItem(draftsKey,JSON.stringify(drafts)); const currentSaved=save(); renderDrafts();
+      $('saveStatus').textContent=currentSaved?'● 草稿已另存':'● 草稿已另存，自动保存失败'; if (showList) $('draftsDialog').showModal();
       return true;
-    } catch { $('saveStatus').textContent='● 草稿保存失败，请减少草稿数量'; return false; }
+    } catch { showStorageWarning('这份草稿未能存入草稿箱。请先下载 .md 备份，再清理旧草稿或减少图片后重试。'); return false; }
   }
   function schedule() {
     $('saveStatus').textContent = '● 正在保存…';
@@ -754,6 +782,7 @@
     flow.style.width = `${contentW}px`; flow.style.height = `${contentH}px`;
     flow.style.columnCount = String(columns); flow.style.columnGap = `${gap}px`; flow.style.columnFill = 'auto';
     flow.style.fontSize = `${state.font * 96 / 72}px`; flow.style.lineHeight = String(state.line);
+    flow.style.setProperty('--image-max-height', `${Math.max(1, contentH - 4)}px`);
     flow.innerHTML = html;
     return flow;
   }
@@ -811,7 +840,7 @@
     $('charCount').textContent = `${rich.textContent.replace(/\s/g,'').length} 字`;
   }
 
-  const syncSelector='[data-latex],td,th,li,h1,h2,h3,h4,h5,h6,p,pre,blockquote,table';
+  const syncSelector='figure[data-image],[data-latex],td,th,li,h1,h2,h3,h4,h5,h6,p,pre,blockquote,table';
   function syncElement(target,root) {
     const candidate=target.closest?.(syncSelector);
     if (candidate && root.contains(candidate)) return candidate;
@@ -877,6 +906,7 @@
     if (target) jumpToPreview(target);
   });
   rich.addEventListener('click',event=>{
+    selectImage(event.target.closest?.('figure[data-image]'));
     const formula=event.target.closest?.('[data-latex]');
     activeFormula=formula && rich.contains(formula)?formula:null;
     if (activeFormula) colorRange=null;
@@ -895,14 +925,15 @@
     if (state.sourceMode) { source.value=htmlToMarkdown(rich); sourceDirty=false; }
     else if (sourceDirty) rich.innerHTML=markdownToHtml(source.value);
     rich.hidden=state.sourceMode; source.hidden=!state.sourceMode;
+    $('imageControls').hidden=state.sourceMode || !activeImage?.isConnected;
     $('tableWidthBar').hidden=state.sourceMode || $('layoutTab').classList.contains('active') || !activeTable?.isConnected;
     $('sourceBtn').textContent=state.sourceMode?'返回文字编辑':'源码编辑';
     $('sourceBtn').title=state.sourceMode?'返回格式化文字编辑':'编辑 Markdown 源码';
     $('sourceBtn').setAttribute('aria-pressed',String(state.sourceMode));
-    document.querySelectorAll('[data-command],[data-block],#linkBtn,#codeBtn,#mathInlineBtn,#tableBtn,#columnBreakBtn,[data-palette-trigger],.swatches button').forEach(button=>button.disabled=state.sourceMode);
+    document.querySelectorAll('[data-command],[data-block],#linkBtn,#codeBtn,#mathInlineBtn,#imageBtn,#tableBtn,#columnBreakBtn,[data-palette-trigger],.swatches button').forEach(button=>button.disabled=state.sourceMode);
     (state.sourceMode?source:rich).focus(); schedule();
   });
-  document.querySelectorAll('.toolbar button[data-command],.toolbar button[data-block],#linkBtn,#codeBtn,#mathInlineBtn,#tableBtn,#columnBreakBtn,[data-palette-trigger],.swatches button').forEach(button=>button.addEventListener('mousedown',event=>{ if (button.dataset.paletteTrigger) rememberColorSelection(); event.preventDefault(); }));
+  document.querySelectorAll('.toolbar button[data-command],.toolbar button[data-block],#linkBtn,#codeBtn,#mathInlineBtn,#imageBtn,#tableBtn,#columnBreakBtn,[data-palette-trigger],.swatches button').forEach(button=>button.addEventListener('mousedown',event=>{ if (button.dataset.paletteTrigger) rememberColorSelection(); event.preventDefault(); }));
   const paletteColors = {
     foreColor:[['黑色','#20272b'],['深灰','#667085'],['红色','#c62828'],['橙色','#e46b12'],['黄色','#b68400'],['绿色','#23814a'],['蓝色','#2563c9'],['紫色','#7b43b5'],['青色','#087f8c'],['粉色','#c83c81'],['棕色','#8a5a30'],['白色','#ffffff']],
     hiliteColor:[['无高亮','#ffffff'],['淡黄','#fff2ad'],['淡绿','#d9f3d9'],['淡蓝','#dcecff'],['淡粉','#ffe0ec'],['淡橙','#ffe6c9'],['淡紫','#ecdefa'],['亮黄','#ffe45c'],['薄荷','#b7eacb'],['青绿','#b9e7e9'],['浅灰','#e7eaed'],['珊瑚','#ffd2ca']]
@@ -967,10 +998,153 @@
     if (!formula || !rich.contains(formula)) return;
     openFormulaDialog(formula.classList.contains('math-block'),formula);
   });
+
+  let activeImage = null;
+  let imageRange = null;
+  let imageInsertionPending = false;
+
+  function showStorageWarning(message) {
+    $('saveStatus').textContent = '● 保存失败，请备份';
+    $('storageWarningText').textContent = message;
+    $('storageWarning').hidden = false;
+  }
+  $('storageDraftsBtn').addEventListener('click', () => {
+    renderDrafts();
+    $('draftsDialog').showModal();
+  });
+  $('storageExportBtn').addEventListener('click', () => $('downloadMdBtn').click());
+  $('storageDismissBtn').addEventListener('click', () => { $('storageWarning').hidden = true; });
+
+  function selectImage(figure) {
+    activeImage = figure && rich.contains(figure) ? figure : null;
+    $('imageControls').hidden = !activeImage || state.sourceMode;
+    if (!activeImage) return;
+    const width = parseInt(activeImage.style.width) || 100;
+    $('imageWidthSlider').value = width;
+    $('imageWidthValue').textContent = `${width}% 栏宽`;
+  }
+  $('imageWidthSlider').addEventListener('input', () => {
+    if (!activeImage?.isConnected) return;
+    activeImage.style.width = `${$('imageWidthSlider').value}%`;
+    $('imageWidthValue').textContent = `${$('imageWidthSlider').value}% 栏宽`;
+    schedule();
+  });
+  $('imageDeleteBtn').addEventListener('click', () => {
+    if (!activeImage?.isConnected) return;
+    activeImage.remove();
+    selectImage(null);
+    showingExample = false;
+    schedule();
+  });
+  $('imageBtn').addEventListener('click', () => {
+    imageRange = selectionInEditor()?.getRangeAt(0).cloneRange() || null;
+    $('imageFileInput').click();
+  });
+  $('imageFileInput').addEventListener('change', () => {
+    const files = [...$('imageFileInput').files];
+    $('imageFileInput').value = '';
+    if (files.length) insertImages(files, imageRange);
+  });
+
+  async function compressImage(file) {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      throw new Error('请选择 PNG、JPEG 或 WebP 图片。');
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      throw new Error('这张图片超过 20 MB，请缩小后再上传。');
+    }
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      if (!image.naturalWidth || !image.naturalHeight) throw new Error('图片无法读取，请换一张图片。');
+      const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('浏览器无法处理图片，请换用 Chrome 或 Edge。');
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const src = canvas.toDataURL('image/webp', .88);
+      return imageHtml(src, 100, canvas.width, canvas.height, file.name || '粘贴的图片');
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function insertImages(files, range) {
+    if (imageInsertionPending) {
+      alert('上一张图片正在处理，请稍后再插入。');
+      return;
+    }
+    imageInsertionPending = true;
+    $('imageBtn').disabled = true;
+    try {
+      // Decode first so a failed upload does not replace the selected content.
+      const figures = [];
+      for (const file of files) {
+        const template = document.createElement('template');
+        template.innerHTML = await compressImage(file);
+        figures.push(template.content.firstElementChild);
+      }
+      if (state.sourceMode) throw new Error('请返回文字编辑后再插入图片。');
+      rich.focus();
+      const cursor = range && rich.contains(range.commonAncestorContainer) ? range : document.createRange();
+      if (cursor !== range) { cursor.selectNodeContents(rich); cursor.collapse(false); }
+      cursor.deleteContents();
+      // Insert after the containing block, keeping figures outside paragraphs and tables.
+      let block = cursor.startContainer.nodeType === Node.ELEMENT_NODE
+        ? cursor.startContainer : cursor.startContainer.parentElement;
+      while (block !== rich && block.parentElement !== rich) block = block.parentElement;
+      const trailing = document.createDocumentFragment();
+      if (block !== rich) {
+        if (block.matches('p,h1,h2,h3,h4,h5,h6,div') && !block.hasAttribute('data-column-break')) {
+          const tail = cursor.cloneRange();
+          tail.setEndAfter(block);
+          trailing.appendChild(tail.extractContents());
+        }
+        cursor.setStartAfter(block);
+      }
+      cursor.collapse(true);
+      const fragment = document.createDocumentFragment();
+      figures.forEach(figure => fragment.appendChild(figure));
+      const paragraph = document.createElement('p');
+      paragraph.appendChild(document.createElement('br'));
+      fragment.appendChild(paragraph);
+      fragment.appendChild(trailing);
+      cursor.insertNode(fragment);
+      cursor.setStart(paragraph, 0);
+      cursor.collapse(true);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(cursor);
+      selectImage(figures.at(-1));
+      showingExample = false;
+      schedule();
+    } catch (error) {
+      alert(error.message || '图片插入失败，请换一张图片重试。');
+    } finally {
+      imageInsertionPending = false;
+      $('imageBtn').disabled = state.sourceMode;
+    }
+  }
+  // Loading restored or Markdown images can change pagination after the initial render.
+  rich.addEventListener('load', event => {
+    if (event.target.tagName === 'IMG') {
+      if (renderFrame) cancelAnimationFrame(renderFrame);
+      renderFrame = requestAnimationFrame(render);
+    }
+  }, true);
   $('tableBtn').addEventListener('click',()=>{ rich.focus(); document.execCommand('insertHTML',false,'<table><thead><tr><th>概念</th><th>说明</th></tr></thead><tbody><tr><td>示例</td><td>内容</td></tr></tbody></table><p><br></p>'); schedule(); });
   $('columnBreakBtn').addEventListener('click',()=>{ rich.focus(); document.execCommand('insertHTML',false,'<div data-column-break contenteditable="false"></div><p><br></p>'); schedule(); });
   rich.addEventListener('paste',event=>{
     event.preventDefault();
+
+    const files = [...event.clipboardData.items]
+      .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+      .map(item => item.getAsFile()).filter(Boolean);
+    if (files.length) { insertImages(files, selectionInEditor()?.getRangeAt(0).cloneRange()); return; }
     const text=event.clipboardData.getData('text/plain');
     if (!text) return;
     const markdown=/(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|\|.*\||```|\$\$)|\*\*|\[[^\]]+\]\(|(?<![\\$])\$[^$\n]+\$(?!\$)/m.test(text);
@@ -1025,7 +1199,7 @@
     } else if (remove) {
       const draft=drafts.find(item=>item.id===remove.dataset.deleteDraft);
       if (!draft || !confirm(`删除草稿“${draft.title}”？`)) return;
-      try { localStorage.setItem(draftsKey,JSON.stringify(drafts.filter(item=>item.id!==draft.id))); renderDrafts(); }
+      try { localStorage.setItem(draftsKey,JSON.stringify(drafts.filter(item=>item.id!==draft.id))); renderDrafts(); save(); }
       catch { $('saveStatus').textContent='● 草稿删除失败'; }
     }
   });

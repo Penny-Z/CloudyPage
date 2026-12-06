@@ -105,6 +105,7 @@
       <section id="updates" class="home-section updates-section" aria-labelledby="updatesTitle">
         <div class="section-intro"><span class="section-kicker">CHANGELOG</span><h2 id="updatesTitle">更新日志</h2></div>
         <div class="updates-list">
+          <article class="update-card"><div class="update-heading"><time datetime="2026-12-06">2026 年 12 月 6 日</time><h3>Cheatsheet也能配图了</h3></div><ul><li>新增栏内插图，支持上传或直接粘贴图片。</li><li>点击图片即可调整大小，保持比例，适应多栏排版。</li><li>图片可随草稿保存，浏览器存储空间不足时会提醒，并提供清理旧草稿和下载备份的入口。</li></ul></article>
           <article class="update-card"><div class="update-heading"><time datetime="2026-11-05">2026 年 11 月 5 日</time><h3>从资料到排版，更容易上手</h3></div><ul><li>首页和编辑器新增可直接复制的 AI 提示词模板，方便把课程资料整理成 Markdown 笔记。</li><li>编辑界面新增“功能教学”，分步介绍文字、布局、提示词、预览和导出，更易上手。</li><li>编辑栏图标简化，公式插入更便利。</li><li>其他细节修改优化。</li></ul></article>
           <article class="update-card"><div class="update-heading"><time datetime="2026-11-04">2026 年 11 月 4 日</time><h3>编辑与预览更顺手</h3></div><ul><li>公式也支持设置文字颜色和高亮了！</li><li>点击编辑区或预览区，可跳到另一侧的对应内容，更方便预览、修改。</li><li>点击编辑区的表格，可调整所在列宽度。</li></ul></article>
           <article class="update-card"><div class="update-heading"><time datetime="2026-10-07">2026 年 10 月 7 日</time><h3>CloudyPage 上线</h3></div><ul><li>支持 Markdown 编辑、公式、多栏排版和 PDF 导出。</li><li>可调整纸张尺寸、方向、栏数与字号，并在浏览器中保存多份草稿。</li></ul></article>
@@ -127,10 +128,10 @@
           <div class="tool-group" aria-label="标题与文字"><button data-block="h1" title="一级标题" aria-label="一级标题">H₁</button><button data-block="h2" title="二级标题" aria-label="二级标题">H₂</button><button data-block="h3" title="三级标题" aria-label="三级标题">H₃</button><span class="tool-divider"></span><button data-command="bold" title="加粗 Ctrl+B" aria-label="加粗"><b>B</b></button><button data-command="italic" title="斜体 Ctrl+I" aria-label="斜体"><i>I</i></button></div>
           <div class="tool-group" aria-label="列表"><button data-command="insertUnorderedList" title="项目符号列表" aria-label="项目符号列表"><span class="tool-symbol">☷</span><span class="tool-word">列表</span></button><button data-command="insertOrderedList" title="编号列表" aria-label="编号列表"><span class="tool-symbol">1.</span><span class="tool-word">编号</span></button></div>
           <div class="tool-group" aria-label="颜色"><div class="palette-wrap"><button id="textColorBtn" class="palette-trigger" data-palette-trigger="foreColor" title="文字颜色" aria-label="文字颜色" aria-expanded="false"><span class="tool-color-letter">A</span><span class="tool-word">颜色</span><span class="color-caret">▾</span></button><div id="textColorPalette" class="color-palette" hidden><span class="palette-title">文字颜色</span><div class="swatches" data-palette="foreColor"></div><label class="custom-color">自定义 <input id="textColorCustom" type="color" value="#256449" aria-label="自定义文字颜色"></label></div></div><div class="palette-wrap"><button id="highlightBtn" class="palette-trigger" data-palette-trigger="hiliteColor" title="高亮颜色" aria-label="高亮颜色" aria-expanded="false"><span class="tool-highlight-icon">▰</span><span class="tool-word">高亮</span><span class="color-caret">▾</span></button><div id="highlightPalette" class="color-palette" hidden><span class="palette-title">高亮颜色</span><div class="swatches" data-palette="hiliteColor"></div><label class="custom-color">自定义 <input id="highlightCustom" type="color" value="#fff2ad" aria-label="自定义高亮颜色"></label></div></div></div>
-          <div class="tool-group" aria-label="插入内容"><button id="linkBtn" title="插入链接" aria-label="插入链接"><span class="tool-symbol">↗</span><span class="tool-word">链接</span></button><button id="codeBtn" title="行内代码：排版变量名、命令或代码片段，不会渲染公式" aria-label="插入行内代码"><span class="tool-symbol tool-code">&lt;/&gt;</span><span class="tool-word">代码</span></button><button id="mathInlineBtn" title="插入公式，可在弹窗中选择行内或行间" aria-label="插入公式"><span class="tool-symbol">∑</span><span class="tool-word">公式</span></button><button id="tableBtn" title="插入表格" aria-label="插入表格"><span class="tool-symbol">▦</span><span class="tool-word">表格</span></button></div>
+          <div class="tool-group" aria-label="插入内容"><button id="linkBtn" title="插入链接" aria-label="插入链接"><span class="tool-symbol">↗</span><span class="tool-word">链接</span></button><button id="codeBtn" title="行内代码：排版变量名、命令或代码片段，不会渲染公式" aria-label="插入行内代码"><span class="tool-symbol tool-code">&lt;/&gt;</span><span class="tool-word">代码</span></button><button id="mathInlineBtn" title="插入公式，可在弹窗中选择行内或行间" aria-label="插入公式"><span class="tool-symbol">∑</span><span class="tool-word">公式</span></button><button id="imageBtn" title="上传图片，也可在文字编辑区直接粘贴图片" aria-label="插入图片"><span class="tool-symbol">▧</span><span class="tool-word">图片</span></button><button id="tableBtn" title="插入表格" aria-label="插入表格"><span class="tool-symbol">▦</span><span class="tool-word">表格</span></button></div>
           <div class="tool-group" aria-label="排版与历史"><button id="columnBreakBtn" title="从下一栏开始" aria-label="从下一栏开始"><span class="tool-symbol">→|</span><span class="tool-word">换栏</span></button><button data-command="undo" title="撤销" aria-label="撤销">↶</button><button data-command="redo" title="重做" aria-label="重做">↷</button></div>
           <button id="sourceBtn" class="source-button" aria-pressed="false" title="编辑 Markdown 源码">源码编辑</button>
-          <span class="toolbar-tip">小技巧：选中已有的公式文字，再点“公式”，可直接转换，无需重新输入。</span>
+          <span class="toolbar-tip">小技巧：选中公式文字可直接转换；图片可上传或粘贴，点击图片后调整栏内宽度。</span>
         </div>
         <div id="layoutPanel" class="layout-toolbar" role="toolbar" aria-label="排版设置" hidden>
           <div class="setting"><div class="setting-top"><label>纸张尺寸</label></div><div class="choice-row paper-sizes" role="group" aria-label="纸张尺寸"><button data-paper-size="A3" aria-pressed="false">A3</button><button data-paper-size="A4" aria-pressed="true">A4</button><button data-paper-size="A5" aria-pressed="false">A5</button><button data-paper-size="B5" aria-pressed="false">B5</button><button data-paper-size="Letter" aria-pressed="false">Letter</button></div></div>
@@ -139,6 +140,16 @@
           <div class="setting slider-setting"><div class="setting-top"><label for="fontSlider">字号</label><output id="fontValue">7.0 pt</output></div><input id="fontSlider" type="range" min="5" max="16" step="0.5" value="7"></div>
           <div class="setting slider-setting"><div class="setting-top"><label for="marginSlider">页边距</label><output id="marginValue">0 mm</output></div><input id="marginSlider" type="range" min="0" max="20" step="1" value="0"></div>
           <div class="setting slider-setting"><div class="setting-top"><label for="lineSlider">行距</label><output id="lineValue">1.60</output></div><input id="lineSlider" type="range" min="1" max="2" step="0.05" value="1.6"></div>
+        </div>
+        <input id="imageFileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        <div id="storageWarning" class="storage-warning" role="alert" hidden>
+          <strong>浏览器存储空间不足或不可用</strong>
+          <span id="storageWarningText"></span>
+          <div><button id="storageDraftsBtn" type="button">清理旧草稿</button><button id="storageExportBtn" type="button">下载 .md 备份</button><button id="storageDismissBtn" type="button">知道了</button></div>
+        </div>
+        <div id="imageControls" class="image-controls" hidden>
+          <label for="imageWidthSlider">图片宽度</label><input id="imageWidthSlider" type="range" min="10" max="100" step="1" value="100"><output id="imageWidthValue">100% 栏宽</output>
+          <button id="imageDeleteBtn" type="button">删除图片</button><span>保持比例 · 自动适应当前栏</span>
         </div>
         <div id="tableWidthBar" class="table-width-bar" hidden>
           <label for="tableWidthSlider">第 <span id="tableColumnNumber">1</span> 列宽度</label>
@@ -180,7 +191,7 @@
   </dialog>
   <dialog id="leaveDialog" class="leave-dialog" aria-labelledby="leaveTitle">
     <h2 id="leaveTitle">离开前保存一份草稿？</h2>
-    <p>当前编辑内容已自动保存在此浏览器。另存为命名草稿后，还能在草稿箱中单独找到这一版。</p>
+    <p>离开前请确认当前内容已保存。另存为命名草稿后，还能在草稿箱中单独找到这一版。</p>
     <div class="leave-actions"><button id="cancelLeaveBtn" type="button">继续编辑</button><button id="leaveWithoutDraftBtn" type="button">直接离开</button><button id="saveAndLeaveBtn" type="button">保存草稿并离开</button></div>
   </dialog>
   <dialog id="formulaDialog" class="formula-dialog" aria-labelledby="formulaTitle">
