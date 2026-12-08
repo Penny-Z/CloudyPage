@@ -383,7 +383,7 @@
     const tag=displayMode?'div':'span', kind=displayMode?'math-block':'math-inline';
     const rendered=window.katex?.renderToString(expression,{displayMode,throwOnError:false,trust:false,strict:'ignore'})||escapeHtml(expression);
     const style=styleString(color,background);
-    return `<${tag} class="${kind}" data-latex="${escapeHtml(expression)}" contenteditable="false" tabindex="0" ${style?`style="${style}"`:''} title="单击选中以设置颜色，双击修改公式">${rendered}</${tag}>`;
+    return `<${tag} class="${kind}" data-latex="${escapeHtml(expression)}" contenteditable="false" tabindex="0" ${style?`style="${style}"`:''} title="单击选中，按 Delete 或 Backspace 删除；双击修改公式">${rendered}</${tag}>`;
   }
 
   function imageHtml(src, width = 100, pixelWidth = 0, pixelHeight = 0, alt = '插图') {
@@ -1267,11 +1267,43 @@
     formulaRange=selection?selection.getRangeAt(0).cloneRange():null;
     $('formulaInput').value=target?.getAttribute('data-latex')||selection?.toString().trim()||'\\frac{a}{b}';
     $('formulaDisplay').checked=target?target.classList.contains('math-block'):displayMode;
+    $('formulaDeleteBtn').hidden=!target;
+    $('formulaInsertBtn').textContent=target?'保存公式':'插入公式';
     updateFormulaPreview(); $('formulaDialog').showModal(); $('formulaInput').focus(); $('formulaInput').select();
   }
   $('mathInlineBtn').addEventListener('click',()=>openFormulaDialog(false));
   $('formulaInput').addEventListener('input',updateFormulaPreview);
   $('formulaDisplay').addEventListener('change',updateFormulaPreview);
+  function removeFormula(formula) {
+    if (state.sourceMode || !formula || !rich.contains(formula)) return;
+    const caret=document.createRange();
+    caret.setStartBefore(formula);
+    caret.collapse(true);
+    rememberHistorySelection();
+    formula.remove();
+    activeFormula=null;
+    formulaTarget=null;
+    colorRange=null;
+    rich.focus();
+    const selection=window.getSelection();
+    selection.removeAllRanges(); selection.addRange(caret);
+    showingExample=false;
+    schedule();
+  }
+  // A focused formula is a non-editable atom, not text inside the editor.
+  rich.addEventListener('keydown',event=>{
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key!=='Delete' && event.key!=='Backspace') return;
+    const formula=event.target.closest('[data-latex]');
+    if (!formula || !rich.contains(formula)) return;
+    event.preventDefault();
+    removeFormula(formula);
+  });
+  $('formulaDeleteBtn').addEventListener('click',()=>{
+    const target=formulaTarget;
+    $('formulaDialog').close();
+    removeFormula(target);
+  });
   $('formulaCancelBtn').addEventListener('click',()=>$('formulaDialog').close());
   $('formulaInsertBtn').addEventListener('click',()=>{
     const latex=$('formulaInput').value.trim();
