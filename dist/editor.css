@@ -229,3 +229,10 @@ figure[data-image] img {
   background:white; font:11px/1.6 Consolas,"Microsoft YaHei",monospace;
 }
 .source-image-actions { display:flex; justify-content:flex-end; padding:0 10px 10px; }
+
+/* Keep source scrolling stable while the textareas resize. */
+.folded-source-editor { overflow-anchor:none; }
+.palette-wrap { display:flex; align-items:center; }
+.tool-group .palette-dropdown { min-width:18px; width:18px; padding:0 2px; border-left:1px solid #e6ebed; border-radius:0 5px 5px 0; }
+.palette-trigger .tool-color-letter { border-bottom-color:var(--last-color,#256449); }
+.palette-trigger .tool-highlight-icon { color:var(--last-color,#fff2ad); text-shadow:0 0 1px #826b29; }

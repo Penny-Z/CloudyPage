@@ -580,8 +580,14 @@
   }
 
   function sizeSourcePart(input) {
+    // Temporarily shrinking a tall textarea also clamps its parent's scrollTop.
+    // Restore the viewport after measuring the final height, including on deletion.
+    const container = $('foldedSourceEditor');
+    const top = container.scrollTop, left = container.scrollLeft;
     input.style.height = 'auto';
     input.style.height = `${Math.max(27, input.scrollHeight + 2)}px`;
+    container.scrollTop = top;
+    container.scrollLeft = left;
   }
 
   function buildFoldedSource() {
@@ -682,18 +688,23 @@
     }
   }
 
-  function focusSourceAt(start = 0, end = start) {
+  function focusSourceAt(start = 0, end = start, reveal = true) {
     source.setSelectionRange(start, end);
-    if (!sourceIsFolded) { source.focus(); return; }
+    if (!sourceIsFolded) { source.focus({preventScroll:true}); return; }
     let offset = 0;
     for (const part of sourceParts) {
       const length = part.input.value.length;
       if (start <= offset + length) {
-        if (part.fold) part.fold.open = true;
-        part.input.focus();
+        if (part.fold && reveal) part.fold.open = true;
+        if (part.fold && !part.fold.open) {
+          part.fold.querySelector('summary').focus({preventScroll:true});
+          source.setSelectionRange(start, end);
+          return;
+        }
+        part.input.focus({preventScroll:true});
         part.input.setSelectionRange(Math.max(0, start - offset), Math.min(length, end - offset));
         source.setSelectionRange(start, end);
-        part.input.scrollIntoView({block:'nearest'});
+        if (reveal) part.input.scrollIntoView({block:'nearest'});
         return;
       }
       offset += length;
@@ -840,12 +851,16 @@
     if (selection) colorRange = selection.getRangeAt(0).cloneRange();
   }
   function applyColor(command, color) {
+    lastColors[command] = color;
+    updateColorButtons();
+    try { localStorage.setItem('cloudypage-last-colors', JSON.stringify(lastColors)); } catch {}
+
     const field=command==='foreColor'?'color':'backgroundColor';
     const selected=colorRange && !colorRange.collapsed ? [...rich.querySelectorAll('[data-latex]')].filter(node=>colorRange.intersectsNode(node)) : [];
     if (activeFormula?.isConnected && !selected.includes(activeFormula)) selected.push(activeFormula);
     selected.forEach(node=>{ node.style[field]=command==='hiliteColor' && color.toLowerCase()==='#ffffff'?'':color; });
     if (selected.length && (!colorRange || colorRange.collapsed)) { showingExample=false; schedule(); return; }
-    rich.focus();
+    rich.focus({preventScroll:true});
     if (colorRange) { const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(colorRange); }
     document.execCommand('styleWithCSS', false, true);
     document.execCommand(command, false, color);
@@ -1212,31 +1227,93 @@
   $('layoutTab').addEventListener('click',()=>setTab('layout'));
   $('promptTab').addEventListener('click',()=>setTab('prompt'));
   $('returnTextBtn').addEventListener('click',()=>setTab('text'));
+  let modePositions = {rich:null, source:null};
+  let modeSwitchFrame = 0;
+  function sourceScroller() { return sourceIsFolded ? $('foldedSourceEditor') : source; }
+  function editorViewport(editor) {
+    return {
+      top:editor.scrollTop, left:editor.scrollLeft,
+      ratio:editor.scrollTop / Math.max(1, editor.scrollHeight - editor.clientHeight)
+    };
+  }
+  $('sourceBtn').addEventListener('mousedown', event => event.preventDefault());
   $('sourceBtn').addEventListener('click',()=>{
-    state.sourceMode=!state.sourceMode;
-    if (state.sourceMode) { source.value=htmlToMarkdown(rich); sourceDirty=false; sourceIsFolded=true; buildFoldedSource(); }
-    else if (sourceDirty) rich.innerHTML=markdownToHtml(source.value);
-    rich.hidden=state.sourceMode; showSourceView(state.sourceMode);
-    $('imageControls').hidden=state.sourceMode || !activeImage?.isConnected;
-    $('tableWidthBar').hidden=state.sourceMode || $('layoutTab').classList.contains('active') || !activeTable?.isConnected;
-    $('sourceBtn').textContent=state.sourceMode?'返回文字编辑':'源码编辑';
-    $('sourceBtn').title=state.sourceMode?'返回格式化文字编辑':'编辑 Markdown 源码';
-    $('sourceBtn').setAttribute('aria-pressed',String(state.sourceMode));
-    document.querySelectorAll('[data-command],[data-block],#linkBtn,#codeBtn,#mathInlineBtn,#imageBtn,#tableBtn,#columnBreakBtn,[data-palette-trigger],.swatches button').forEach(button=>button.disabled=state.sourceMode);
-    if (state.sourceMode) focusSourceAt(); else rich.focus();
+    if (modeSwitchFrame) cancelAnimationFrame(modeSwitchFrame);
+    const leavingSource = state.sourceMode;
+    const currentEditor = leavingSource ? sourceScroller() : rich;
+    const viewport = editorViewport(currentEditor);
+    const currentMode = leavingSource ? 'source' : 'rich';
+    modePositions[currentMode] = {
+      ...viewport, html:rich.innerHTML, folded:sourceIsFolded,
+      start:source.selectionStart, end:source.selectionEnd
+    };
+    const caret = source.selectionStart;
+    state.sourceMode = !state.sourceMode;
+    if (state.sourceMode) {
+      source.value = htmlToMarkdown(rich);
+      sourceDirty = false;
+      sourceIsFolded = true;
+      buildFoldedSource();
+    } else if (sourceDirty) rich.innerHTML = markdownToHtml(source.value);
+    rich.hidden = state.sourceMode;
+    showSourceView(state.sourceMode);
+    $('imageControls').hidden = state.sourceMode || !activeImage?.isConnected;
+    $('tableWidthBar').hidden = state.sourceMode || $('layoutTab').classList.contains('active') || !activeTable?.isConnected;
+    $('sourceBtn').textContent = state.sourceMode ? '返回文字编辑' : '源码编辑';
+    $('sourceBtn').title = state.sourceMode ? '返回格式化文字编辑' : '编辑 Markdown 源码';
+    $('sourceBtn').setAttribute('aria-pressed', String(state.sourceMode));
+    document.querySelectorAll('[data-command],[data-block],#linkBtn,#codeBtn,#mathInlineBtn,#imageBtn,#tableBtn,#columnBreakBtn,[data-palette-trigger],[data-color-apply],.swatches button').forEach(button=>button.disabled=state.sourceMode);
+    if (state.sourceMode) {
+      const saved = modePositions.source;
+      const start = Math.min(saved?.start ?? caret, source.value.length);
+      const end = Math.min(saved?.end ?? start, source.value.length);
+      focusSourceAt(start, end, false);
+    } else rich.focus({preventScroll:true});
+    // Wait until the folded textareas have their final heights.
+    modeSwitchFrame = requestAnimationFrame(() => {
+      const editor = state.sourceMode ? sourceScroller() : rich;
+      const saved = modePositions[state.sourceMode ? 'source' : 'rich'];
+      const sameView = saved?.html === rich.innerHTML
+        && (!state.sourceMode || saved.folded === sourceIsFolded);
+      editor.scrollTop = sameView ? saved.top
+        : viewport.ratio * Math.max(0, editor.scrollHeight - editor.clientHeight);
+      editor.scrollLeft = saved?.left || 0;
+      modeSwitchFrame = 0;
+    });
     schedule();
   });
-  document.querySelectorAll('.toolbar button[data-command],.toolbar button[data-block],#linkBtn,#codeBtn,#mathInlineBtn,#imageBtn,#tableBtn,#columnBreakBtn,[data-palette-trigger],.swatches button').forEach(button=>button.addEventListener('mousedown',event=>{ if (button.dataset.paletteTrigger) rememberColorSelection(); event.preventDefault(); }));
+  document.querySelectorAll('.toolbar button[data-command],.toolbar button[data-block],#linkBtn,#codeBtn,#mathInlineBtn,#imageBtn,#tableBtn,#columnBreakBtn,[data-palette-trigger],[data-color-apply],.swatches button').forEach(button=>button.addEventListener('mousedown',event=>{ if (button.dataset.paletteTrigger || button.dataset.colorApply) rememberColorSelection(); event.preventDefault(); }));
+  const lastColors = {foreColor:'#256449', hiliteColor:'#fff2ad'};
+  try {
+    const stored = JSON.parse(localStorage.getItem('cloudypage-last-colors') || 'null');
+    for (const command of Object.keys(lastColors)) {
+      if (/^#[0-9a-f]{6}$/i.test(stored?.[command] || '')) lastColors[command] = stored[command];
+    }
+  } catch {}
+  function updateColorButtons() {
+    for (const command of Object.keys(lastColors)) {
+      const button = document.querySelector(`[data-color-apply="${command}"]`);
+      button.style.setProperty('--last-color', lastColors[command]);
+      $(command === 'foreColor' ? 'textColorCustom' : 'highlightCustom').value = lastColors[command];
+      button.title = `应用上次使用的${command === 'foreColor' ? '文字颜色' : '高亮颜色'}（${lastColors[command]}）`;
+    }
+  }
+  updateColorButtons();
+  $('textColorCustom').value = lastColors.foreColor;
+  $('highlightCustom').value = lastColors.hiliteColor;
+  document.querySelectorAll('[data-color-apply]').forEach(button => {
+    button.addEventListener('click', () => applyColor(button.dataset.colorApply, lastColors[button.dataset.colorApply]));
+  });
   const paletteColors = {
     foreColor:[['黑色','#20272b'],['深灰','#667085'],['红色','#c62828'],['橙色','#e46b12'],['黄色','#b68400'],['绿色','#23814a'],['蓝色','#2563c9'],['紫色','#7b43b5'],['青色','#087f8c'],['粉色','#c83c81'],['棕色','#8a5a30'],['白色','#ffffff']],
     hiliteColor:[['无高亮','#ffffff'],['淡黄','#fff2ad'],['淡绿','#d9f3d9'],['淡蓝','#dcecff'],['淡粉','#ffe0ec'],['淡橙','#ffe6c9'],['淡紫','#ecdefa'],['亮黄','#ffe45c'],['薄荷','#b7eacb'],['青绿','#b9e7e9'],['浅灰','#e7eaed'],['珊瑚','#ffd2ca']]
   };
   Object.entries(paletteColors).forEach(([command, colors])=>{
     const parent=document.querySelector(`.swatches[data-palette="${command}"]`);
-    colors.forEach(([name,color])=>{ const button=document.createElement('button'); button.type='button'; button.title=name; button.setAttribute('aria-label',name); button.style.setProperty('--swatch',color); button.addEventListener('mousedown',event=>event.preventDefault()); button.addEventListener('click',()=>{ applyColor(command,color); parent.closest('.color-palette').hidden=true; }); parent.appendChild(button); });
+    colors.forEach(([name,color])=>{ const button=document.createElement('button'); button.type='button'; button.title=name; button.setAttribute('aria-label',name); button.style.setProperty('--swatch',color); button.addEventListener('mousedown',event=>event.preventDefault()); button.addEventListener('click',()=>{ applyColor(command,color); parent.closest('.color-palette').hidden=true; parent.closest('.palette-wrap').querySelector('[data-palette-trigger]').setAttribute('aria-expanded','false'); }); parent.appendChild(button); });
   });
   document.querySelectorAll('[data-palette-trigger]').forEach(button=>button.addEventListener('click',()=>{
-    const palette=button.nextElementSibling, opening=palette.hidden;
+    const palette=button.closest('.palette-wrap').querySelector('.color-palette'), opening=palette.hidden;
     document.querySelectorAll('.color-palette').forEach(item=>item.hidden=true);
     document.querySelectorAll('[data-palette-trigger]').forEach(item=>item.setAttribute('aria-expanded','false'));
     palette.hidden=!opening; button.setAttribute('aria-expanded',String(opening));
