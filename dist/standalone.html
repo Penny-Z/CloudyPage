@@ -870,10 +870,18 @@ figure[data-image] img {
   }
   const cells = line => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(s => s.trim());
   const tableRule = line => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
-  function markdownToHtml(markdown) {
+  function markdownToHtml(markdown, blockStarts = null) {
     const lines = String(markdown).replace(/\r\n?/g, '\n').split('\n');
     const result = [];
+    const lineStarts = [];
+    let offset = 0, blockLine = 0;
+    for (const line of lines) { lineStarts.push(offset); offset += line.length + 1; }
+    const emit = html => {
+      result.push(html);
+      if (blockStarts) blockStarts.push(lineStarts[blockLine]);
+    };
     for (let i = 0; i < lines.length;) {
+      blockLine = i;
       const line = lines[i];
       if (!line.trim()) { i++; continue; }
       const image = line.match(/^!\[([^\]]*)\]\((data:image\/(?:png|jpeg|webp);base64,[a-z\d+/=]+)\)\s*$/i);
@@ -881,12 +889,12 @@ figure[data-image] img {
       if (imageMeta) { i++; continue; }
       if (image) {
         const meta = lines[i-1]?.match(/^<!-- cloudypage-image: (\d+),(\d+),(\d+) -->$/);
-        result.push(imageHtml(image[2], meta?.[1] || 100, meta?.[2] || 0, meta?.[3] || 0, image[1]));
+        emit(imageHtml(image[2], meta?.[1] || 100, meta?.[2] || 0, meta?.[3] || 0, image[1]));
         i++;
         continue;
       }
 
-      if (/^\s*<!--\s*column-break\s*-->\s*$/.test(line)) { result.push('<div data-column-break contenteditable="false"></div>'); i++; continue; }
+      if (/^\s*<!--\s*column-break\s*-->\s*$/.test(line)) { emit('<div data-column-break contenteditable="false"></div>'); i++; continue; }
       const formulaStyle=line.match(/^\s*<!--\s*cloudypage-formula-style:\s*(.*?)\s*-->\s*$/);
       if (formulaStyle && i+1<lines.length && /^\s*\$\$/.test(lines[i+1])) { i++; continue; }
       const blockStyle=lines[i-1]?.match(/^\s*<!--\s*cloudypage-formula-style:\s*(.*?)\s*-->\s*$/)?.[1]||'';
@@ -896,31 +904,31 @@ figure[data-image] img {
         const expression=[]; i++;
         while (i < lines.length && !/^\s*\$\$\s*$/.test(lines[i])) expression.push(lines[i++]);
         if (i < lines.length) i++;
-        result.push(formulaHtml(expression.join('\n'),true,blockColor,blockBackground)); continue;
+        emit(formulaHtml(expression.join('\n'),true,blockColor,blockBackground)); continue;
       }
       const displayFormula=line.match(/^\s*\$\$(.+)\$\$\s*$/);
-      if (displayFormula) { result.push(formulaHtml(displayFormula[1],true,blockColor,blockBackground)); i++; continue; }
+      if (displayFormula) { emit(formulaHtml(displayFormula[1],true,blockColor,blockBackground)); i++; continue; }
       if (/^\s*<!--\s*cloudypage-table-widths:\s*([\d.,\s]+)\s*-->\s*$/.test(line) && i+2<lines.length && tableRule(lines[i+2])) { i++; continue; }
       if (/^\s*```/.test(line)) {
         const code = []; i++;
         while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
         if (i < lines.length) i++;
-        result.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`); continue;
+        emit(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`); continue;
       }
       const heading = line.match(/^(#{1,6})\s+(.+)$/);
-      if (heading) { const n = heading[1].length; result.push(`<h${n}>${inline(heading[2])}</h${n}>`); i++; continue; }
-      if (/^\s*(---+|\*\*\*+)\s*$/.test(line)) { result.push('<hr>'); i++; continue; }
+      if (heading) { const n = heading[1].length; emit(`<h${n}>${inline(heading[2])}</h${n}>`); i++; continue; }
+      if (/^\s*(---+|\*\*\*+)\s*$/.test(line)) { emit('<hr>'); i++; continue; }
       if (i + 1 < lines.length && line.includes('|') && tableRule(lines[i + 1])) {
         const header = cells(line); i += 2; const rows = [];
         while (i < lines.length && lines[i].trim() && lines[i].includes('|')) rows.push(cells(lines[i++]));
         const widths=lines[i-rows.length-3]?.match(/^\s*<!--\s*cloudypage-table-widths:\s*([\d.,\s]+)\s*-->\s*$/)?.[1]?.split(',').map(Number);
         const colgroup=widths?.length===header.length && widths.every(value=>Number.isFinite(value)&&value>=5&&value<=95) ? `<colgroup>${widths.map(value=>`<col style="width:${value}%">`).join('')}</colgroup>` : '';
-        result.push(`<table>${colgroup}<thead><tr>${header.map(value => `<th>${inline(value)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${header.map((_, j) => `<td>${inline(row[j] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`); continue;
+        emit(`<table>${colgroup}<thead><tr>${header.map(value => `<th>${inline(value)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${header.map((_, j) => `<td>${inline(row[j] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`); continue;
       }
       if (/^\s*>/.test(line)) {
         const quote = [];
         while (i < lines.length && /^\s*>/.test(lines[i])) quote.push(lines[i++].replace(/^\s*>\s?/, ''));
-        result.push(`<blockquote>${quote.map(inline).join('<br>')}</blockquote>`); continue;
+        emit(`<blockquote>${quote.map(inline).join('<br>')}</blockquote>`); continue;
       }
       if (/^\s*(?:[-+*]|\d+\.)\s+/.test(line)) {
         const ordered = /^\s*\d+\./.test(line), items = [];
@@ -929,11 +937,11 @@ figure[data-image] img {
           const check = raw.match(/^\[([ xX])\]\s*(.*)$/);
           items.push(`<li>${check ? `<span class="checkbox">${check[1].toLowerCase() === 'x' ? '☑' : '☐'}</span>${inline(check[2])}` : inline(raw)}</li>`);
         }
-        const tag = ordered ? 'ol' : 'ul'; result.push(`<${tag}>${items.join('')}</${tag}>`); continue;
+        const tag = ordered ? 'ol' : 'ul'; emit(`<${tag}>${items.join('')}</${tag}>`); continue;
       }
       const paragraph = [];
       while (i < lines.length && lines[i].trim() && !/^!\[.*\]\(data:image\//.test(lines[i]) && !/^<!-- cloudypage-image:/.test(lines[i]) && !/^\s*<!--\s*column-break\s*-->\s*$/.test(lines[i]) && !/^\s*\$\$/.test(lines[i]) && !/^(#{1,6})\s+/.test(lines[i]) && !/^\s*(?:[-+*]|\d+\.)\s+/.test(lines[i]) && !/^\s*>/.test(lines[i]) && !/^\s*```/.test(lines[i]) && !/^\s*(---+|\*\*\*+)\s*$/.test(lines[i]) && !(i + 1 < lines.length && lines[i].includes('|') && tableRule(lines[i + 1]))) paragraph.push(lines[i++]);
-      if (paragraph.length) result.push(`<p>${paragraph.map(inline).join('<br>')}</p>`); else i++;
+      if (paragraph.length) emit(`<p>${paragraph.map(inline).join('<br>')}</p>`); else i++;
     }
     return result.join('');
   }
@@ -1681,57 +1689,227 @@ figure[data-image] img {
   $('layoutTab').addEventListener('click',()=>setTab('layout'));
   $('promptTab').addEventListener('click',()=>setTab('prompt'));
   $('returnTextBtn').addEventListener('click',()=>setTab('text'));
-  let modePositions = {rich:null, source:null};
+
   let modeSwitchFrame = 0;
   function sourceScroller() { return sourceIsFolded ? $('foldedSourceEditor') : source; }
-  function editorViewport(editor) {
+
+  function editorSourceMap(markdown) {
+    let parsedStarts = null;
+    const entries = [];
+    let searchFrom = 0, blockIndex = 0;
+    for (const node of rich.childNodes) {
+      const wrapper = document.createElement('div');
+      wrapper.appendChild(node.cloneNode(true));
+      const serialized = htmlToMarkdown(wrapper);
+      if (!serialized) continue;
+      const exact = markdown.indexOf(serialized, searchFrom);
+      if (exact < 0 && !parsedStarts) {
+        parsedStarts = [];
+        markdownToHtml(markdown, parsedStarts);
+      }
+      const start = exact >= 0 ? exact : (parsedStarts[blockIndex] ?? searchFrom);
+      const end = exact >= 0 ? start + serialized.length : (parsedStarts[blockIndex + 1] ?? markdown.length);
+      entries.push({node, start, end});
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        let inlineFrom = start;
+        for (const child of node.querySelectorAll('li,p,td,th')) {
+          const text = inlineToMarkdown(child);
+          if (!text) continue;
+          const found = markdown.indexOf(text, inlineFrom);
+          if (found < start || found + text.length > end) continue;
+          entries.push({node:child, start:found, end:found + text.length});
+          inlineFrom = found + text.length;
+        }
+      }
+      searchFrom = end;
+      blockIndex++;
+    }
+    return entries;
+  }
+
+  // Measure the actual wrapped lines, not a percentage of the whole document.
+  function sourceTextMeasure(input) {
+    const mirror = document.createElement('div');
+    const style = getComputedStyle(input);
+    Object.assign(mirror.style, {
+      position:'fixed', left:'-100000px', top:'0', visibility:'hidden',
+      width:`${input.clientWidth}px`, boxSizing:'border-box',
+      whiteSpace:'pre-wrap', overflowWrap:'break-word',
+      font:style.font, letterSpacing:style.letterSpacing,
+      padding:style.padding, tabSize:style.tabSize
+    });
+    const text = document.createTextNode('');
+    const caret = document.createElement('span');
+    caret.textContent = '\u200b';
+    mirror.append(text, caret);
+    document.body.appendChild(mirror);
     return {
-      top:editor.scrollTop, left:editor.scrollLeft,
-      ratio:editor.scrollTop / Math.max(1, editor.scrollHeight - editor.clientHeight)
+      yAt(offset) {
+        text.data = input.value.slice(0, offset);
+        return caret.getBoundingClientRect().top - mirror.getBoundingClientRect().top;
+      },
+      close() { mirror.remove(); }
     };
   }
+
+  function sourcePartsWithOffsets() {
+    if (!sourceIsFolded) return [{input:source, start:0, end:source.value.length}];
+    let offset = 0;
+    return sourceParts.map(part => {
+      const entry = {...part, start:offset, end:offset + part.input.value.length};
+      offset = entry.end;
+      return entry;
+    });
+  }
+
+  function captureSourceAnchor() {
+    const editor = sourceScroller(), bounds = editor.getBoundingClientRect();
+    const parts = sourcePartsWithOffsets();
+    const part = parts.find(item => {
+      const rect = (item.fold || item.input).getBoundingClientRect();
+      return rect.bottom > bounds.top + 12 && rect.top < bounds.bottom;
+    }) || parts.at(-1);
+    if (!part) return {offset:0, screenY:12};
+    if (part.fold && !part.fold.open) {
+      return {offset:part.start, screenY:part.fold.getBoundingClientRect().top - bounds.top};
+    }
+    const input = part.input, rect = input.getBoundingClientRect();
+    const measure = sourceTextMeasure(input);
+    try {
+      const caretY = rect.top + measure.yAt(input.selectionStart) - input.scrollTop;
+      if (document.activeElement === input && caretY >= bounds.top + 8 && caretY < bounds.bottom - 8) {
+        return {offset:part.start + input.selectionStart, screenY:caretY - bounds.top};
+      }
+      const targetY = bounds.top + 12 - rect.top + input.scrollTop;
+      let low = 0, high = input.value.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (measure.yAt(middle) < targetY) low = middle + 1; else high = middle;
+      }
+      return {offset:part.start + low, screenY:rect.top + measure.yAt(low) - input.scrollTop - bounds.top};
+    } finally { measure.close(); }
+  }
+
+  function mappedTextNodes(entry, markdown) {
+    const walker = document.createNodeIterator(entry.node, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let node, offset = entry.start;
+    while ((node = walker.nextNode())) {
+      if (!node.textContent || node.parentElement.closest('[data-latex]')) continue;
+      const start = markdown.indexOf(node.textContent, offset);
+      if (start < entry.start || start + node.textContent.length > entry.end) continue;
+      nodes.push({node, start, end:start + node.textContent.length});
+      offset = start + node.textContent.length;
+    }
+    return nodes;
+  }
+
+  function richNodeRect(node) {
+    if (node.nodeType === Node.ELEMENT_NODE) return node.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect();
+  }
+
+  function captureRichAnchor(entries, markdown) {
+    const bounds = rich.getBoundingClientRect();
+    const selection = selectionInEditor();
+    let point = selection?.getRangeAt(0).cloneRange();
+    if (point) point.collapse(true);
+    let rect = point?.getClientRects()[0];
+    if (!rect || rect.top < bounds.top + 8 || rect.bottom > bounds.bottom - 8) {
+      point = document.caretRangeFromPoint?.(bounds.left + 36, bounds.top + 18);
+      if (!point || !rich.contains(point.startContainer)) point = null;
+      rect = point?.getClientRects()[0];
+    }
+    if (point?.startContainer === rich) { point = null; rect = null; }
+    const candidates = entries.filter(entry => point
+      ? entry.node.contains(point.startContainer)
+      : richNodeRect(entry.node).bottom > bounds.top + 12);
+    candidates.sort((a,b) => {
+      if (point) return (a.end - a.start) - (b.end - b.start);
+      const aRect = richNodeRect(a.node), bRect = richNodeRect(b.node);
+      const distance = Math.max(0,aRect.top-bounds.top-12) - Math.max(0,bRect.top-bounds.top-12);
+      return distance || aRect.height - bRect.height;
+    });
+    const entry = candidates[0] || entries.at(-1);
+    if (!entry) return {offset:0, screenY:12};
+    const text = point && mappedTextNodes(entry,markdown).find(item => item.node === point.startContainer);
+    return {
+      offset:text ? text.start + point.startOffset : entry.start,
+      screenY:rect?.top - bounds.top || richNodeRect(entry.node).top - bounds.top
+    };
+  }
+
+  function restoreSourceAnchor(anchor) {
+    const parts = sourcePartsWithOffsets();
+    const part = parts.find(item => anchor.offset < item.end) || parts.at(-1);
+    if (!part) return;
+    const editor = sourceScroller(), bounds = editor.getBoundingClientRect();
+    let top;
+    if (part.fold && !part.fold.open) {
+      part.fold.querySelector('summary').focus({preventScroll:true});
+      source.setSelectionRange(anchor.offset,anchor.offset);
+      top = part.fold.getBoundingClientRect().top;
+    } else {
+      const input = part.input;
+      const local = Math.max(0,Math.min(input.value.length,anchor.offset - part.start));
+      input.focus({preventScroll:true});
+      input.setSelectionRange(local,local);
+      source.setSelectionRange(anchor.offset,anchor.offset);
+      const measure = sourceTextMeasure(input);
+      try { top = input.getBoundingClientRect().top + measure.yAt(local) - input.scrollTop; }
+      finally { measure.close(); }
+    }
+    editor.scrollTop += top - bounds.top - anchor.screenY;
+  }
+
+  function restoreRichAnchor(anchor,entries,markdown) {
+    const candidates = entries.filter(entry => entry.start <= anchor.offset && entry.end >= anchor.offset);
+    candidates.sort((a,b) => (a.end-a.start) - (b.end-b.start));
+    const entry = candidates[0] || entries.find(item => item.start >= anchor.offset) || entries.at(-1);
+    if (!entry) return;
+    const text = mappedTextNodes(entry,markdown).find(item => item.start <= anchor.offset && item.end >= anchor.offset);
+    const range = document.createRange();
+    if (text) range.setStart(text.node,Math.min(text.node.length,anchor.offset-text.start));
+    else if (entry.node.matches?.('figure[data-image],[contenteditable="false"]')) range.setStartBefore(entry.node);
+    else { range.selectNodeContents(entry.node); range.collapse(true); }
+    range.collapse(true);
+    rich.focus({preventScroll:true});
+    const selection = window.getSelection();
+    selection.removeAllRanges(); selection.addRange(range);
+    const top = range.getClientRects()[0]?.top ?? richNodeRect(entry.node).top;
+    rich.scrollTop += top - rich.getBoundingClientRect().top - anchor.screenY;
+  }
+
   $('sourceBtn').addEventListener('mousedown', event => event.preventDefault());
   $('sourceBtn').addEventListener('click',()=>{
     if (modeSwitchFrame) cancelAnimationFrame(modeSwitchFrame);
     const leavingSource = state.sourceMode;
-    const currentEditor = leavingSource ? sourceScroller() : rich;
-    const viewport = editorViewport(currentEditor);
-    const currentMode = leavingSource ? 'source' : 'rich';
-    modePositions[currentMode] = {
-      ...viewport, html:rich.innerHTML, folded:sourceIsFolded,
-      start:source.selectionStart, end:source.selectionEnd
-    };
-    const caret = source.selectionStart;
+    const markdown = leavingSource ? source.value : htmlToMarkdown(rich);
+    let entries = editorSourceMap(markdown);
+    const anchor = leavingSource ? captureSourceAnchor() : captureRichAnchor(entries,markdown);
     state.sourceMode = !state.sourceMode;
     if (state.sourceMode) {
-      source.value = htmlToMarkdown(rich);
+      source.value = markdown;
       sourceDirty = false;
       sourceIsFolded = true;
       buildFoldedSource();
-    } else if (sourceDirty) rich.innerHTML = markdownToHtml(source.value);
+    } else if (sourceDirty) {
+      rich.innerHTML = markdownToHtml(markdown);
+      entries = editorSourceMap(markdown);
+    }
     rich.hidden = state.sourceMode;
     showSourceView(state.sourceMode);
     $('imageControls').hidden = state.sourceMode || !activeImage?.isConnected;
     $('tableWidthBar').hidden = state.sourceMode || $('layoutTab').classList.contains('active') || !activeTable?.isConnected;
     $('sourceBtn').textContent = state.sourceMode ? '返回文字编辑' : '源码编辑';
     $('sourceBtn').title = state.sourceMode ? '返回格式化文字编辑' : '编辑 Markdown 源码';
-    $('sourceBtn').setAttribute('aria-pressed', String(state.sourceMode));
+    $('sourceBtn').setAttribute('aria-pressed',String(state.sourceMode));
     document.querySelectorAll('[data-command],[data-block],#linkBtn,#codeBtn,#mathInlineBtn,#imageBtn,#tableBtn,#columnBreakBtn,[data-palette-trigger],[data-color-apply],.swatches button').forEach(button=>button.disabled=state.sourceMode);
-    if (state.sourceMode) {
-      const saved = modePositions.source;
-      const start = Math.min(saved?.start ?? caret, source.value.length);
-      const end = Math.min(saved?.end ?? start, source.value.length);
-      focusSourceAt(start, end, false);
-    } else rich.focus({preventScroll:true});
-    // Wait until the folded textareas have their final heights.
     modeSwitchFrame = requestAnimationFrame(() => {
-      const editor = state.sourceMode ? sourceScroller() : rich;
-      const saved = modePositions[state.sourceMode ? 'source' : 'rich'];
-      const sameView = saved?.html === rich.innerHTML
-        && (!state.sourceMode || saved.folded === sourceIsFolded);
-      editor.scrollTop = sameView ? saved.top
-        : viewport.ratio * Math.max(0, editor.scrollHeight - editor.clientHeight);
-      editor.scrollLeft = saved?.left || 0;
+      if (state.sourceMode) restoreSourceAnchor(anchor);
+      else restoreRichAnchor(anchor,entries,markdown);
       modeSwitchFrame = 0;
     });
     schedule();
